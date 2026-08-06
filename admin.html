@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Admin - Kelola Lagu</title>
+  <style>
+    body {
+      background: #121212;
+      color: #fff;
+      font-family: 'Segoe UI', Roboto, sans-serif;
+      padding: 20px;
+      max-width: 600px;
+      margin: auto;
+    }
+    h2, h3 { color: #6C63FF; }
+    .form-group { margin-bottom: 12px; }
+    input, button {
+      padding: 10px;
+      width: 100%;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      box-sizing: border-box;
+    }
+    input {
+      background: #1E1E1E;
+      color: #fff;
+      margin-top: 4px;
+    }
+    button {
+      background: #6C63FF;
+      color: #fff;
+      cursor: pointer;
+      font-weight: bold;
+      margin-top: 8px;
+    }
+    button.danger {
+      background: #f44336;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 20px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px;
+      border-bottom: 1px solid #2A2A2A;
+    }
+    th {
+      color: #aaa;
+      font-weight: normal;
+      font-size: 13px;
+    }
+    td {
+      font-size: 14px;
+    }
+    .action-btns {
+      display: flex;
+      gap: 8px;
+    }
+    .action-btns button {
+      width: auto;
+      padding: 4px 8px;
+      font-size: 12px;
+    }
+    .status {
+      margin: 10px 0;
+      padding: 8px;
+      background: #1E1E1E;
+      border-radius: 6px;
+      font-size: 14px;
+    }
+    .token-area {
+      margin-bottom: 20px;
+    }
+    .small { font-size: 12px; color: #aaa; }
+  </style>
+</head>
+<body>
+
+  <h2>🎛️ Admin Musik</h2>
+
+  <!-- Token -->
+  <div class="token-area">
+    <p>Token GitHub (disimpan di browser ini):</p>
+    <input type="password" id="tokenInput" placeholder="Masukkan token..." />
+    <button onclick="saveToken()">Simpan Token</button>
+    <p class="small">Token hanya untuk mengakses repo ini. Jangan bagikan.</p>
+  </div>
+
+  <div class="status" id="status"></div>
+
+  <!-- Form Tambah -->
+  <h3>➕ Tambah Lagu Baru</h3>
+  <div class="form-group">
+    <input type="text" id="title" placeholder="Judul lagu">
+  </div>
+  <div class="form-group">
+    <input type="text" id="artist" placeholder="Artis">
+  </div>
+  <div class="form-group">
+    <input type="text" id="cover" placeholder="URL cover (opsional)">
+  </div>
+  <div class="form-group">
+    <input type="text" id="fileId" placeholder="Google Drive File ID">
+  </div>
+  <button onclick="addSong()">Simpan Lagu</button>
+
+  <!-- Daftar Lagu -->
+  <h3>📋 Daftar Lagu</h3>
+  <div id="songListContainer">
+    <p>Memuat data...</p>
+  </div>
+
+  <script>
+    const REPO_OWNER = 'ocim1711';
+    const REPO_NAME = 'mymusiclibrary';
+    const FILE_PATH = 'metadata.json';
+    const BRANCH = 'main';
+
+    let token = localStorage.getItem('github_token');
+
+    function saveToken() {
+      const val = document.getElementById('tokenInput').value.trim();
+      if (val) {
+        localStorage.setItem('github_token', val);
+        token = val;
+        alert('Token disimpan!');
+        loadSongs(); // refresh daftar
+      }
+    }
+
+    // Isi field token jika sudah ada
+    if (token) {
+      document.getElementById('tokenInput').value = token;
+    }
+
+    // ========== LOAD SONGS ==========
+    async function loadSongs() {
+      if (!token) {
+        document.getElementById('songListContainer').innerHTML = '<p style="color:#f44336;">Token belum disimpan.</p>';
+        return;
+      }
+      const statusEl = document.getElementById('status');
+      statusEl.textContent = 'Memuat daftar lagu...';
+      try {
+        const res = await fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${FILE_PATH}`, {
+          headers: { Authorization: `token ${token}` }
+        });
+        if (!res.ok) throw new Error('Gagal ambil file: ' + res.status);
+        const fileData = await res.json();
+        const content = atob(fileData.content.replace(/\n/g, ''));
+        const songs = JSON.parse(content);
+        renderSongList(songs, fileData.sha);
+        statusEl.textContent = '';
+      } catch (err) {
+        statusEl.textContent = '❌ Error: ' + err.message;
+        document.getElementById('songListContainer').innerHTML = '<p>Gagal memuat.</p>';
+      }
+    }
+
+    function renderSongList(songs, sha) {
+      const container = document.getElementById('songListContainer');
+      if (!songs.length) {
+        container.innerHTML = '<p>Belum ada lagu.</p>';
+        return;
+      }
+      let html = '<table><thead><tr><th>Judul</th><th>Artis</th><th>File ID</th><th>Aksi</th></tr></thead><tbody>';
+      songs.forEach((song, index) => {
+        html += `<tr>
+          <td>${escapeHTML(song.title)}</td>
+          <td>${escapeHTML(song.artist || '-')}</td>
+          <td><small>${escapeHTML(song.fileId)}</small></td>
+          <td class="action-btns">
+            <button class="danger" onclick="deleteSong(${index}, '${sha}')">Hapus</button>
+          </td>
+        </tr>`;
+      });
+      html += '</tbody></table>';
+      container.innerHTML = html;
+      // Simpan data songs & sha untuk operasi hapus
+      window._songsData = { songs, sha };
+    }
+
+    // ========== ADD SONG ==========
+    async function addSong() {
+      if (!token) {
+        alert('Simpan token dulu!');
+        return;
+      }
+      const title = document.getElementById('title').value.trim();
+      const artist = document.getElementById('artist').value.trim();
+      const cover = document.getElementById('cover').value.trim();
+      const fileId = document.getElementById('fileId').value.trim();
+
+      if (!title || !fileId) {
+        alert('Judul dan File ID wajib diisi');
+        return;
+      }
+
+      const statusEl = document.getElementById('status');
+      statusEl.textContent = 'Menambahkan lagu...';
+
+      try {
+        // Ambil data terbaru + sha
+        const getRes = await fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${FILE_PATH}`, {
+          headers: { Authorization: `token ${token}` }
+        });
+        if (!getRes.ok) throw new Error('Gagal mengambil file: ' + getRes.status);
+        const fileData = await getRes.json();
+        const sha = fileData.sha;
+        const content = atob(fileData.content.replace(/\n/g, ''));
+        const songs = JSON.parse(content);
+
+        const newId = (songs.length + 1).toString();
+        songs.push({
+          id: newId,
+          title: title,
+          artist: artist || '',
+          cover: cover || '',
+          fileId: fileId
+        });
+
+        const newContent = btoa(unescape(encodeURIComponent(JSON.stringify(songs, null, 2))));
+
+        const putRes = await fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${FILE_PATH}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `token ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            message: `Tambahkan lagu: ${title}`,
+            content: newContent,
+            sha: sha,
+            branch: BRANCH
+          })
+        });
+
+        if (putRes.ok) {
+          statusEl.textContent = '✅ Lagu berhasil ditambahkan!';
+          // Bersihkan form
+          document.getElementById('title').value = '';
+          document.getElementById('artist').value = '';
+          document.getElementById('cover').value = '';
+          document.getElementById('fileId').value = '';
+          loadSongs(); // refresh daftar
+        } else {
+          const err = await putRes.json();
+          throw new Error(err.message);
+        }
+      } catch (err) {
+        statusEl.textContent = '❌ Error: ' + err.message;
+      }
+    }
+
+    // ========== DELETE SONG ==========
+    async function deleteSong(index, sha) {
+      if (!token) return;
+      if (!confirm('Yakin ingin menghapus lagu ini?')) return;
+
+      const statusEl = document.getElementById('status');
+      statusEl.textContent = 'Menghapus lagu...';
+
+      try {
+        // Ambil data terbaru dulu (sha bisa berubah)
+        const getRes = await fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${FILE_PATH}`, {
+          headers: { Authorization: `token ${token}` }
+        });
+        if (!getRes.ok) throw new Error('Gagal ambil file: ' + getRes.status);
+        const fileData = await getRes.json();
+        const currentSha = fileData.sha;
+        const content = atob(fileData.content.replace(/\n/g, ''));
+        const songs = JSON.parse(content);
+
+        if (index < 0 || index >= songs.length) throw new Error('Index tidak valid');
+
+        const deletedTitle = songs[index].title;
+        songs.splice(index, 1);
+
+        // Perbarui id agar tetap urut (opsional, tapi rapi)
+        songs.forEach((song, idx) => { song.id = (idx + 1).toString(); });
+
+        const newContent = btoa(unescape(encodeURIComponent(JSON.stringify(songs, null, 2))));
+
+        const putRes = await fetch(`https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/contents/${FILE_PATH}`, {
+          method: 'PUT',
+          headers: {
+            Authorization: `token ${token}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            message: `Hapus lagu: ${deletedTitle}`,
+            content: newContent,
+            sha: currentSha,
+            branch: BRANCH
+          })
+        });
+
+        if (putRes.ok) {
+          statusEl.textContent = `✅ Lagu "${deletedTitle}" dihapus.`;
+          loadSongs(); // refresh
+        } else {
+          const err = await putRes.json();
+          throw new Error(err.message);
+        }
+      } catch (err) {
+        statusEl.textContent = '❌ Error: ' + err.message;
+      }
+    }
+
+    function escapeHTML(str) {
+      return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+    }
+
+    // Panggil load pertama kali
+    loadSongs();
+  </script>
+</body>
+</html>
